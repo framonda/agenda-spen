@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- hoja -->
+    <path android:fillColor="#FFF8F0DC" android:pathData="M34,28h40a4,4 0 0 1 4,4v44a4,4 0 0 1 -4,4h-40a4,4 0 0 1 -4,-4v-44a4,4 0 0 1 4,-4z"/>
+    <!-- renglones -->
+    <path android:strokeColor="#FF9DB7C9" android:strokeWidth="1.5" android:pathData="M36,44h36M36,52h36M36,60h36M36,68h36"/>
+    <!-- margen -->
+    <path android:strokeColor="#FFD98C8C" android:strokeWidth="1.5" android:pathData="M44,30v48"/>
+    <!-- trazo de lápiz -->
+    <path android:strokeColor="#FF1F3A68" android:strokeWidth="2.5" android:strokeLineCap="round"
+        android:pathData="M48,50c3,-5 6,-5 8,0s5,5 8,0"/>
+    <path android:strokeColor="#FF1F3A68" android:strokeWidth="2.5" android:strokeLineCap="round"
+        android:pathData="M48,58l14,0"/>
+</vector>
