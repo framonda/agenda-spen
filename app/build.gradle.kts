@@ -15,6 +15,8 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("VERSION_NAME") ?: "0.1"
+        // Sólo celulares modernos de 64 bits (Galaxy S Ultra): el APK pesa mucho menos
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
