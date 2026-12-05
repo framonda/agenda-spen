@@ -32,7 +32,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 achica el código para que el APK entre en Drive (límite de subida)
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("shared")
         }
         debug {
@@ -46,6 +49,10 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+    packaging {
+        // comprime las librerías nativas de ML Kit dentro del APK
+        jniLibs.useLegacyPackaging = true
     }
     buildFeatures {
         compose = true
