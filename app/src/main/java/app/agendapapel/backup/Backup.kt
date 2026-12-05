@@ -74,6 +74,7 @@ object Backup {
             File(dbFile.path + "-shm").delete()
             tmp.copyTo(dbFile, overwrite = true)
             tmp.delete()
+            Unit
         }
     }
 
