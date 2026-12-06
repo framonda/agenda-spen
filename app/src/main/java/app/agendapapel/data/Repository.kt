@@ -3,7 +3,6 @@ package app.agendapapel.data
 import android.content.Context
 import app.agendapapel.ink.PageGeometry
 import app.agendapapel.ink.Stroke
-import app.agendapapel.ink.Template
 import app.agendapapel.notify.Alarms
 import app.agendapapel.recog.AmountParser
 import app.agendapapel.recog.Recognizer
@@ -17,8 +16,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 
-/** Snapshot de un renglón, para poder deshacer un borrado. */
-data class RowSnapshot(val pageKey: String, val row: Int, val strokes: List<StrokeEntity>, val state: RowEntity?)
+/** Snapshot de una tarea (uno o varios renglones), para poder deshacer un borrado. */
+data class RowSnapshot(val pageKey: String, val rows: List<Int>, val strokes: List<StrokeEntity>, val states: List<RowEntity>)
 
 class Repository(
     private val context: Context,
@@ -34,6 +33,48 @@ class Repository(
         prefs.lastChangeAt = System.currentTimeMillis()
     }
 
+    // ------------------------------------------------------------------ tareas de varios renglones
+
+    /** Renglones de la tarea a la que pertenece [row], empezando por la cabeza. */
+    suspend fun groupOf(pageKey: String, row: Int): List<Int> = groupIn(dao.rows(pageKey), row)
+
+    /** Une el renglón a la tarea de arriba (true) o lo separa como tarea nueva (false). */
+    suspend fun setContinuation(pageKey: String, row: Int, cont: Boolean) = writeLock.withLock {
+        if (row == 0 && cont) return@withLock
+        val r = dao.row(pageKey, row) ?: RowEntity(pageKey, row, hasInk = true)
+        if (r.cont == cont) return@withLock
+        // al unirse, adopta el estado de la tarea de arriba
+        val head = if (cont) dao.row(pageKey, groupIn(dao.rows(pageKey), row - 1).first()) else null
+        dao.upsertRow(
+            r.copy(
+                cont = cont,
+                done = head?.done ?: r.done,
+                timeMinutes = if (cont) null else r.timeMinutes,
+                timeText = if (cont) "" else r.timeText,
+                updatedAt = now(),
+            )
+        )
+        if (cont) Alarms.cancel(context, r)
+        recomputeTexts(pageKey, row - 1)
+        recomputeTexts(pageKey, row)
+        touch()
+    }
+
+    /** La cabeza de la tarea guarda el texto completo; los renglones de continuación, sólo el suyo. */
+    private suspend fun recomputeTexts(pageKey: String, row: Int) {
+        if (row < 0) return
+        val all = dao.rows(pageKey)
+        val group = groupIn(all, row)
+        val byRow = all.associateBy { it.row }
+        val joined = group.mapNotNull { byRow[it]?.lineText?.takeIf { t -> t.isNotBlank() } }.joinToString(" ")
+        group.forEachIndexed { i, r ->
+            val e = byRow[r] ?: return@forEachIndexed
+            val want = if (i == 0) joined else ""
+            if (e.text != want) dao.upsertRow(e.copy(text = want))
+        }
+        byRow[group.first()]?.let { h -> if (h.isDay) Alarms.schedule(context, dao.row(pageKey, h.row) ?: h) }
+    }
+
     // ------------------------------------------------------------------ trazos
 
     suspend fun loadStrokes(pageKey: String): List<Stroke> =
@@ -42,28 +83,55 @@ class Repository(
     suspend fun strokesOfRow(pageKey: String, row: Int): List<Stroke> =
         dao.strokesOfRow(pageKey, row).map { Stroke.fromEntity(it) }
 
-    suspend fun saveStroke(pageKey: String, s: Stroke): Long = writeLock.withLock {
+    /** Trazos de toda la tarea (todos sus renglones). */
+    suspend fun strokesOfTask(pageKey: String, row: Int): List<Stroke> =
+        groupOf(pageKey, row).flatMap { strokesOfRow(pageKey, it) }
+
+    suspend fun saveStroke(pageKey: String, s: Stroke, geo: PageGeometry? = null): Long = writeLock.withLock {
+        val before = dao.strokesOfRow(pageKey, s.row)
         val id = dao.insertStroke(s.toEntity(pageKey).copy(id = 0))
         s.id = id
-        val r = dao.row(pageKey, s.row) ?: RowEntity(pageKey, s.row)
-        if (!r.hasInk && s.kind == StrokeEntity.KIND_INK) dao.upsertRow(r.copy(hasInk = true, updatedAt = now()))
-        else if (dao.row(pageKey, s.row) == null) dao.upsertRow(r.copy(updatedAt = now()))
+        var r = dao.row(pageKey, s.row) ?: RowEntity(pageKey, s.row)
+        val isInk = s.kind == StrokeEntity.KIND_INK
+        if (isInk) r = r.copy(hasInk = true)
+
+        if (geo != null && isInk) {
+            if (s.col == geo.textCol && !r.cont && s.row > 0 && r.timeMinutes == null &&
+                before.none { it.kind == StrokeEntity.KIND_INK && it.col == geo.textCol }
+            ) {
+                // ¿sigue la tarea de arriba? (se siguió escribiendo enseguida, o la letra baja desde el renglón anterior)
+                val prevInk = dao.strokesOfRow(pageKey, s.row - 1).filter { it.kind == StrokeEntity.KIND_INK && it.col == geo.textCol }
+                val prev = dao.row(pageKey, s.row - 1)
+                if (prevInk.isNotEmpty() && prev != null && prev.movedTo == null) {
+                    val recent = now() - prevInk.maxOf { it.createdAt } < CONTINUE_MS
+                    val reachesUp = s.bounds.top < geo.rowTop(s.row) - PageGeometry.ROW_H * 0.3f
+                    if (recent || reachesUp) {
+                        val head = dao.row(pageKey, groupIn(dao.rows(pageKey), s.row - 1).first())
+                        r = r.copy(cont = true, done = head?.done ?: false)
+                    }
+                }
+            }
+            // escribir una hora en el margen empieza una tarea nueva
+            if (s.col == geo.timeCol && r.cont) r = r.copy(cont = false)
+        }
+        dao.upsertRow(r.copy(updatedAt = now()))
         touch()
         id
     }
 
-    suspend fun deleteStrokes(pageKey: String, strokes: List<Stroke>, template: Template) {
+    suspend fun deleteStrokes(pageKey: String, strokes: List<Stroke>, geo: PageGeometry) {
         if (strokes.isEmpty()) return
         writeLock.withLock {
             dao.deleteStrokes(strokes.map { it.id })
             touch()
         }
-        val geo = PageGeometry(template)
         for (row in strokes.map { it.row }.distinct()) {
             refreshRow(pageKey, row)
             // si se borró la raya que tachaba, la tarea vuelve a estar pendiente
             if (strokes.any { it.row == row && it.kind == StrokeEntity.KIND_STRIKE }) {
-                val stillStruck = dao.strokesOfRow(pageKey, row).any { it.kind == StrokeEntity.KIND_STRIKE }
+                val stillStruck = groupOf(pageKey, row).any { r ->
+                    dao.strokesOfRow(pageKey, r).any { it.kind == StrokeEntity.KIND_STRIKE }
+                }
                 if (!stillStruck) setDone(pageKey, row, false)
             }
         }
@@ -80,6 +148,10 @@ class Repository(
         if (!hasInk && r.timeMinutes == null) {
             dao.deleteRow(pageKey, row)
             Alarms.cancel(context, r)
+            // el renglón de abajo, si seguía esta tarea, pasa a ser una tarea propia
+            dao.row(pageKey, row + 1)?.takeIf { it.cont }?.let { dao.upsertRow(it.copy(cont = false)) }
+            recomputeTexts(pageKey, row - 1)
+            recomputeTexts(pageKey, row + 1)
         } else if (hasInk != r.hasInk) {
             dao.upsertRow(r.copy(hasInk = hasInk, updatedAt = now()))
         }
@@ -113,29 +185,34 @@ class Repository(
                 }
                 geo.amountCol -> r.copy(amount = AmountParser.parseFirst(candidates))
                 geo.dateCol -> r.copy(dateText = best)
-                geo.textCol -> r.copy(text = best)
+                geo.textCol -> r.copy(lineText = best)
                 else -> r
             }
             dao.upsertRow(updated.copy(updatedAt = now()))
-            if (updated.isDay) Alarms.schedule(context, updated)
+            if (col == geo.textCol) recomputeTexts(pageKey, row)
+            else if (updated.isDay) Alarms.schedule(context, updated)
         }
     }
 
-    // ------------------------------------------------------------------ renglones
+    // ------------------------------------------------------------------ renglones / tareas
 
     fun rowsFlow(pageKey: String): Flow<List<RowEntity>> = dao.rowsFlow(pageKey)
 
     suspend fun setDone(pageKey: String, row: Int, done: Boolean) = writeLock.withLock {
-        val r = dao.row(pageKey, row) ?: RowEntity(pageKey, row)
-        val u = r.copy(done = done, updatedAt = now())
-        dao.upsertRow(u)
+        val group = groupIn(dao.rows(pageKey), row)
+        for (gr in group) {
+            val r = dao.row(pageKey, gr) ?: RowEntity(pageKey, gr)
+            val u = r.copy(done = done, updatedAt = now())
+            dao.upsertRow(u)
+            if (u.isDay && gr == group.first()) Alarms.schedule(context, u)
+        }
         touch()
-        if (u.isDay) Alarms.schedule(context, u)
     }
 
-    /** Hora puesta a mano con el selector (o null para quitarla). */
+    /** Hora puesta a mano con el selector (o null para quitarla). Va siempre en la cabeza de la tarea. */
     suspend fun setTime(pageKey: String, row: Int, minutes: Int?) = writeLock.withLock {
-        val r = dao.row(pageKey, row) ?: RowEntity(pageKey, row)
+        val head = groupIn(dao.rows(pageKey), row).first()
+        val r = dao.row(pageKey, head) ?: RowEntity(pageKey, head)
         val u = r.copy(
             timeMinutes = minutes,
             timeText = minutes?.let { "✎" + TimeParser.format(it) } ?: "",
@@ -146,53 +223,60 @@ class Repository(
         Alarms.schedule(context, u)
     }
 
-    suspend fun snapshot(pageKey: String, row: Int) =
-        RowSnapshot(pageKey, row, dao.strokesOfRow(pageKey, row), dao.row(pageKey, row))
-
-    suspend fun deleteRow(pageKey: String, row: Int): RowSnapshot = writeLock.withLock {
-        val snap = RowSnapshot(pageKey, row, dao.strokesOfRow(pageKey, row), dao.row(pageKey, row))
-        dao.deleteStrokesOfRow(pageKey, row)
-        dao.deleteRow(pageKey, row)
-        snap.state?.let { Alarms.cancel(context, it) }
+    /** Borra la tarea entera (todos sus renglones). */
+    suspend fun deleteTask(pageKey: String, row: Int): RowSnapshot = writeLock.withLock {
+        val group = groupIn(dao.rows(pageKey), row)
+        val strokes = group.flatMap { dao.strokesOfRow(pageKey, it) }
+        val states = group.mapNotNull { dao.row(pageKey, it) }
+        for (gr in group) {
+            dao.deleteStrokesOfRow(pageKey, gr)
+            dao.deleteRow(pageKey, gr)
+        }
+        states.forEach { Alarms.cancel(context, it) }
         touch()
-        snap
+        RowSnapshot(pageKey, group, strokes, states)
     }
 
     suspend fun restore(snap: RowSnapshot) = writeLock.withLock {
-        dao.deleteStrokesOfRow(snap.pageKey, snap.row)
+        snap.rows.forEach { dao.deleteStrokesOfRow(snap.pageKey, it) }
         dao.insertStrokes(snap.strokes.map { it.copy(id = 0) })
-        snap.state?.let {
+        snap.states.forEach {
             dao.upsertRow(it)
-            if (it.isDay) Alarms.schedule(context, it)
+            if (it.isDay && !it.cont) Alarms.schedule(context, it)
         }
         touch()
     }
 
-    suspend fun firstFreeRow(pageKey: String, rows: Int = PageGeometry.DAY_ROWS): Int {
+    /** Primer renglón libre a partir del cual entran [count] renglones seguidos. */
+    suspend fun firstFreeRow(pageKey: String, count: Int = 1): Int {
         val used = dao.rows(pageKey).filter { it.hasInk || it.timeMinutes != null }.map { it.row }.toSet() +
             dao.strokes(pageKey).map { it.row }.toSet()
         var r = 0
-        while (r in used) r++
-        return r.coerceAtLeast(0).let { if (it >= rows) it else it }
+        while ((r until r + count).any { it in used }) r++
+        return r
     }
 
-    /** Pasa un renglón (tinta + estado) al primer renglón libre de otro día. */
+    /** Pasa una tarea (tinta + estado, todos sus renglones) a los primeros renglones libres de otro día. */
     suspend fun moveRow(pageKey: String, row: Int, target: LocalDate): Int {
         val targetKey = PageKeys.day(target)
-        val newRow = firstFreeRow(targetKey)
+        val group = groupOf(pageKey, row)
+        val newRow = firstFreeRow(targetKey, group.size)
         writeLock.withLock {
-            val dy = (newRow - row) * PageGeometry.ROW_H
-            val strokes = dao.strokesOfRow(pageKey, row)
-                .filter { it.kind == StrokeEntity.KIND_INK }
-                .map { Stroke.fromEntity(it).translate(dy).also { s -> s.row = newRow }.toEntity(targetKey).copy(id = 0) }
-            dao.insertStrokes(strokes)
-            val r = dao.row(pageKey, row) ?: RowEntity(pageKey, row, hasInk = true)
-            val moved = r.copy(pageKey = targetKey, row = newRow, done = false, movedTo = null, updatedAt = now())
-            dao.upsertRow(moved)
-            val old = r.copy(movedTo = target.toString(), updatedAt = now())
-            dao.upsertRow(old)
-            Alarms.cancel(context, old)
-            Alarms.schedule(context, moved)
+            group.forEachIndexed { i, oldRow ->
+                val dest = newRow + i
+                val dy = (dest - oldRow) * PageGeometry.ROW_H
+                val strokes = dao.strokesOfRow(pageKey, oldRow)
+                    .filter { it.kind == StrokeEntity.KIND_INK }
+                    .map { Stroke.fromEntity(it).translate(dy).also { s -> s.row = dest }.toEntity(targetKey).copy(id = 0) }
+                dao.insertStrokes(strokes)
+                val r = dao.row(pageKey, oldRow) ?: RowEntity(pageKey, oldRow, hasInk = true)
+                val moved = r.copy(pageKey = targetKey, row = dest, done = false, movedTo = null, cont = i > 0, updatedAt = now())
+                dao.upsertRow(moved)
+                val old = r.copy(movedTo = target.toString(), updatedAt = now())
+                dao.upsertRow(old)
+                Alarms.cancel(context, old)
+                if (i == 0) Alarms.schedule(context, moved)
+            }
             touch()
         }
         return newRow
@@ -213,7 +297,7 @@ class Repository(
             dao.insertStrokes(byRow[oldRow].orEmpty().map {
                 Stroke.fromEntity(it).translate(dy).also { s -> s.row = newRow }.toEntity(pageKey).copy(id = 0)
             })
-            rowState[oldRow]?.let { dao.upsertRow(it.copy(row = newRow)) }
+            rowState[oldRow]?.let { dao.upsertRow(it.copy(row = newRow, cont = it.cont && newRow > 0)) }
         }
         touch()
     }
@@ -246,4 +330,19 @@ class Repository(
         dao.pendingBetween(PageKeys.day(today.minusDays(60)), PageKeys.day(today))
 
     private fun now() = System.currentTimeMillis()
+
+    companion object {
+        /** Si escribís en el renglón de abajo dentro de este tiempo, sigue siendo la misma tarea. */
+        const val CONTINUE_MS = 10_000L
+
+        fun groupIn(rows: List<RowEntity>, row: Int): List<Int> {
+            val m = rows.associateBy { it.row }
+            var h = row
+            while (h > 0 && m[h]?.cont == true) h--
+            val out = mutableListOf(h)
+            var n = h + 1
+            while (m[n]?.cont == true) { out += n; n++ }
+            return out
+        }
+    }
 }

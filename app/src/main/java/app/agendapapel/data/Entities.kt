@@ -40,6 +40,10 @@ data class RowEntity(
     val amount: Double? = null,
     val dateText: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
+    /** true = este renglón sigue la tarea del renglón de arriba. */
+    val cont: Boolean = false,
+    /** Lo reconocido en este renglón solo. En la cabeza de la tarea, [text] junta todos sus renglones. */
+    val lineText: String = "",
 ) {
     val isDay: Boolean get() = pageKey.startsWith(PageKeys.DAY)
     val alarmId: Int get() = (pageKey + "#" + row).hashCode()

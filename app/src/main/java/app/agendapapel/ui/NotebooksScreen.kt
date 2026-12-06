@@ -211,7 +211,7 @@ fun NotebookScreen(id: Long, snackbar: SnackbarHostState, onBack: () -> Unit, sc
     val n = nb ?: return
     val template = Template.of(n.template)
     val total = if (template == Template.ACCOUNT) rows.mapNotNull { it.amount }.sum() else null
-    val checked = rows.count { it.done }
+    val checked = rows.count { it.done && !it.cont }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().background(Color(n.color)).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -35,6 +35,10 @@ class Prefs(context: Context) {
         get() = sp.getLong("lastChangeAt", 0L)
         set(v) = sp.edit { putLong("lastChangeAt", v) }
 
+    /** Zoom de la hoja, guardado por tipo de hoja. */
+    fun zoom(kind: String): Float = sp.getFloat("zoom_$kind", 1.3f)
+    fun setZoom(kind: String, z: Float) = sp.edit { putFloat("zoom_$kind", z) }
+
     private val _inkColor = MutableStateFlow(sp.getInt("inkColor", INK_COLORS[0]))
     val inkColor: StateFlow<Int> = _inkColor
     fun setInkColor(c: Int) {

@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import app.agendapapel.AgendaApp
 import app.agendapapel.data.PageKeys
+import app.agendapapel.data.Repository
 import app.agendapapel.data.RowEntity
 import app.agendapapel.data.StrokeEntity
 import app.agendapapel.ink.Gesture
@@ -58,7 +59,8 @@ fun PageHost(
     val repo = app.repo
     val scope = rememberCoroutineScope()
     val geo = remember(template) { PageGeometry(template) }
-    val view = remember(pageKey) { PageView(ctx, geo) }
+    val zoomKind = if (template == Template.DAY) "day" else "note"
+    val view = remember(pageKey) { PageView(ctx, geo).apply { zoom = app.prefs.zoom(zoomKind) } }
     val rowStates by repo.rowsFlow(pageKey).collectAsState(initial = emptyList())
     val inkColor by app.prefs.inkColor.collectAsState()
     val maxRow by repo.dao.maxRowFlow(pageKey).collectAsState(initial = null)
@@ -82,8 +84,8 @@ fun PageHost(
     fun reload() = scope.launch { view.setStrokes(repo.loadStrokes(pageKey)) }
 
     fun deleteRowWithUndo(row: Int, message: String) = scope.launch {
-        view.removeRow(row)
-        val snap = repo.deleteRow(pageKey, row)
+        view.removeRows(Repository.groupIn(rowStates, row))
+        val snap = repo.deleteTask(pageKey, row)
         val res = snackbar.showSnackbar(message, actionLabel = "Deshacer", duration = SnackbarDuration.Short)
         if (res == SnackbarResult.ActionPerformed) {
             repo.restore(snap)
@@ -115,7 +117,7 @@ fun PageHost(
             override fun onStrokeFinished(stroke: Stroke) {
                 when (Gestures.classify(stroke, view.currentStrokes(), geo)) {
                     Gesture.INK -> scope.launch {
-                        repo.saveStroke(pageKey, stroke)
+                        repo.saveStroke(pageKey, stroke, geo)
                         repo.scheduleRecognition(pageKey, geo, stroke.row, stroke.col)
                     }
                     Gesture.STRIKE -> {
@@ -132,7 +134,7 @@ fun PageHost(
                             val hit = Gestures.overlapping(stroke, view.currentStrokes())
                             view.removeStrokes(hit)
                             scope.launch {
-                                repo.deleteStrokes(pageKey, hit, template)
+                                repo.deleteStrokes(pageKey, hit, geo)
                                 val res = snackbar.showSnackbar("Borrado", actionLabel = "Deshacer", duration = SnackbarDuration.Short)
                                 if (res == SnackbarResult.ActionPerformed) {
                                     hit.forEach { repo.saveStroke(pageKey, it) }
@@ -148,7 +150,7 @@ fun PageHost(
             }
 
             override fun onErase(erased: List<Stroke>) {
-                scope.launch { repo.deleteStrokes(pageKey, erased, template) }
+                scope.launch { repo.deleteStrokes(pageKey, erased, geo) }
             }
 
             override fun onRowTap(row: Int, col: Int, byPen: Boolean) {
@@ -166,6 +168,8 @@ fun PageHost(
             }
 
             override fun onSwipe(direction: Int) = swipe(direction)
+
+            override fun onZoomChanged(zoom: Float) = app.prefs.setZoom(zoomKind, zoom)
         }
         onDispose { view.listener = null }
     }
@@ -173,10 +177,15 @@ fun PageHost(
     AndroidView(factory = { view }, modifier = modifier)
 
     menuRow?.let { row ->
-        val st: RowEntity? = rowStates.firstOrNull { it.row == row }
+        val group = Repository.groupIn(rowStates, row)
+        val st: RowEntity? = rowStates.firstOrNull { it.row == group.first() }
+        val thisRow: RowEntity? = rowStates.firstOrNull { it.row == row }
         RowMenu(
             template = template,
             state = st,
+            canJoin = row > 0 && thisRow?.cont != true,
+            canSplit = thisRow?.cont == true,
+            lines = group.size,
             onDismiss = { menuRow = null },
             onToggleDone = { scope.launch { repo.setDone(pageKey, row, !(st?.done ?: false)) } },
             onTime = { pickTime(row) },
@@ -189,6 +198,8 @@ fun PageHost(
                 }
             },
             onMove = { pickDateAndMove(row) },
+            onJoin = { scope.launch { repo.setContinuation(pageKey, row, true) } },
+            onSplit = { scope.launch { repo.setContinuation(pageKey, row, false) } },
             onDelete = { deleteRowWithUndo(row, if (template == Template.DAY) "Tarea borrada" else "Renglón borrado") },
         )
     }
@@ -204,7 +215,12 @@ private fun RowMenu(
     onClearTime: () -> Unit,
     onTomorrow: () -> Unit,
     onMove: () -> Unit,
+    onJoin: () -> Unit,
+    onSplit: () -> Unit,
     onDelete: () -> Unit,
+    canJoin: Boolean,
+    canSplit: Boolean,
+    lines: Int,
 ) {
     val items = buildList<Pair<String, () -> Unit>> {
         if (template == Template.DAY || template == Template.LIST) {
@@ -219,7 +235,10 @@ private fun RowMenu(
                 add("Pasar a otro día…" to onMove)
             }
         }
-        add((if (template == Template.DAY) "Eliminar tarea" else "Eliminar renglón") to onDelete)
+        if (canJoin) add("Unir con el renglón de arriba" to onJoin)
+        if (canSplit) add("Separar: empezar tarea nueva acá" to onSplit)
+        val what = if (template == Template.DAY) "tarea" else if (lines > 1) "ítem" else "renglón"
+        add((if (lines > 1) "Eliminar $what ($lines renglones)" else "Eliminar $what") to onDelete)
     }
     AlertDialog(
         onDismissRequest = onDismiss,

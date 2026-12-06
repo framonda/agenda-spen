@@ -33,6 +33,7 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
         fun onRowTap(row: Int, col: Int, byPen: Boolean)
         fun onRowLongPress(row: Int)
         fun onSwipe(direction: Int)
+        fun onZoomChanged(zoom: Float) {}
     }
 
     var listener: Listener? = null
@@ -66,8 +67,9 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
         strokes.removeAll(ids.toSet()); invalidate()
     }
 
-    fun removeRow(row: Int) {
-        strokes.removeAll { it.row == row }; invalidate()
+    fun removeRows(rows: Collection<Int>) {
+        val set = rows.toSet()
+        strokes.removeAll { it.row in set }; invalidate()
     }
 
     fun addStroke(s: Stroke) {
@@ -82,14 +84,21 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
 
     // --------------------------------------------------------------- escala y scroll (en unidades de página)
 
-    private val scale: Float get() = if (width > 0) width / PageGeometry.PAGE_W else 1f
+    /** Zoom elegido con dos dedos (1 = la hoja entra justa de ancho). */
+    var zoom: Float = 1f
+        set(v) { field = v.coerceIn(MIN_ZOOM, MAX_ZOOM); clampScroll(); invalidate() }
+
+    private val scale: Float get() = if (width > 0) width / PageGeometry.PAGE_W * zoom else zoom
     private var scrollUnits = 0f
+    private var scrollXUnits = 0f
     private val scroller = OverScroller(context)
 
     private fun maxScroll(): Float = max(0f, geometry.contentHeight(rows) - height / scale)
+    private fun maxScrollX(): Float = max(0f, PageGeometry.PAGE_W - width / scale)
 
     private fun clampScroll() {
         scrollUnits = scrollUnits.coerceIn(0f, maxScroll())
+        scrollXUnits = scrollXUnits.coerceIn(0f, maxScrollX())
     }
 
     fun scrollToRow(row: Int) {
@@ -99,12 +108,13 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
     override fun computeScroll() {
         if (scroller.computeScrollOffset()) {
             scrollUnits = scroller.currY / 100f
+            scrollXUnits = scroller.currX / 100f
             clampScroll()
             postInvalidateOnAnimation()
         }
     }
 
-    private fun ux(x: Float) = x / scale
+    private fun ux(x: Float) = x / scale + scrollXUnits
     private fun uy(y: Float) = y / scale + scrollUnits
 
     // --------------------------------------------------------------- lápiz
@@ -230,6 +240,31 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
 
     // --------------------------------------------------------------- dedo
 
+    private var scaling = false
+
+    private val scaleDetector = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
+            scaling = true
+            scroller.forceFinished(true)
+            return true
+        }
+
+        override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+            // mantiene fijo el punto entre los dedos
+            val fx = ux(d.focusX); val fy = uy(d.focusY)
+            zoom *= d.scaleFactor
+            scrollXUnits = fx - d.focusX / scale
+            scrollUnits = fy - d.focusY / scale
+            clampScroll()
+            invalidate()
+            return true
+        }
+
+        override fun onScaleEnd(d: android.view.ScaleGestureDetector) {
+            listener?.onZoomChanged(zoom)
+        }
+    })
+
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
             scroller.forceFinished(true)
@@ -237,35 +272,57 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (scaling || e2.pointerCount > 1) return true
             scrollUnits += dy / scale
+            scrollXUnits += dx / scale
             clampScroll()
             invalidate()
             return true
         }
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (scaling) return true
             val start = e1 ?: return false
             val dx = e2.x - start.x
             val dy = e2.y - start.y
             if (abs(dx) > abs(dy) * 1.6f && abs(dx) > width * 0.18f && abs(vx) > 600) {
-                listener?.onSwipe(if (dx < 0) 1 else -1)
-                return true
+                // con zoom, primero se recorre la hoja; al llegar al borde, se cambia de día
+                val atEdge = maxScrollX() < 1f ||
+                    (dx < 0 && startScrollX >= maxScrollX() - 2f) || (dx > 0 && startScrollX <= 2f)
+                if (atEdge) {
+                    listener?.onSwipe(if (dx < 0) 1 else -1)
+                    return true
+                }
             }
             scroller.fling(
-                0, (scrollUnits * 100).toInt(), 0, (-vy / scale * 100).toInt(),
-                0, 0, 0, (maxScroll() * 100).toInt(),
+                (scrollXUnits * 100).toInt(), (scrollUnits * 100).toInt(),
+                (-vx / scale * 100).toInt(), (-vy / scale * 100).toInt(),
+                0, (maxScrollX() * 100).toInt(), 0, (maxScroll() * 100).toInt(),
             )
             postInvalidateOnAnimation()
             return true
         }
 
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            // doble toque con el dedo: alterna entre ver la hoja entera y la vista ampliada
+            val fx = ux(e.x); val fy = uy(e.y)
+            zoom = if (zoom > 1.05f) 1f else 1.7f
+            scrollXUnits = fx - e.x / scale
+            scrollUnits = fy - e.y / scale
+            clampScroll()
+            invalidate()
+            listener?.onZoomChanged(zoom)
+            return true
+        }
+
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             val row = geometry.rowAt(uy(e.y))
             if (row in 0 until rows) listener?.onRowTap(row, geometry.colAt(ux(e.x)), false)
             return true
         }
 
         override fun onLongPress(e: MotionEvent) {
+            if (scaling) return
             val row = geometry.rowAt(uy(e.y))
             if (row in 0 until rows) {
                 performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -274,9 +331,17 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
         }
     })
 
+    private var startScrollX = 0f
+
     private fun onFinger(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
-        return gestures.onTouchEvent(ev) || true
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            scaling = false
+            startScrollX = scrollXUnits
+        }
+        scaleDetector.onTouchEvent(ev)
+        gestures.onTouchEvent(ev)
+        return true
     }
 
     // --------------------------------------------------------------- dibujo
@@ -318,6 +383,9 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
     private val strikePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 4f; strokeCap = Paint.Cap.ROUND
     }
+    private val contPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(150, 0x2E, 0x7D, 0x5B); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND
+    }
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.GRAY
@@ -328,7 +396,7 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
         canvas.drawColor(InkRender.PAPER)
         canvas.save()
         canvas.scale(scale, scale)
-        canvas.translate(0f, -scrollUnits)
+        canvas.translate(-scrollXUnits, -scrollUnits)
         val visTop = scrollUnits
         val visBottom = scrollUnits + height / scale
         val g = geometry
@@ -371,7 +439,7 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
             val st = rowStates[r]
             val top = g.rowTop(r)
             val mid = top + PageGeometry.ROW_H / 2f
-            if (g.template == Template.LIST) {
+            if (g.template == Template.LIST && st?.cont != true) {
                 canvas.drawCircle(g.columns[1] / 2f, mid, 22f, checkPaint)
                 if (st?.done == true) {
                     val cx = g.columns[1] / 2f
@@ -380,6 +448,11 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
                 }
             }
             if (st == null) continue
+            if (st.cont) {
+                // unión con el renglón de arriba: es la misma tarea
+                val x = if (g.textCol > 0) g.columns[g.textCol] + 14f else 12f
+                canvas.drawLine(x, top - PageGeometry.ROW_H * 0.45f, x, top + PageGeometry.ROW_H * 0.5f, contPaint)
+            }
             if (g.template == Template.DAY && st.timeMinutes != null) {
                 canvas.drawText("⏰ " + TimeParser.format(st.timeMinutes), 10f, top + 24f, smallPaint)
             }
@@ -427,6 +500,11 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
             canvas.drawCircle(eraserX, eraserY, 16f, eraserPaint)
         }
         canvas.restore()
+    }
+
+    companion object {
+        const val MIN_ZOOM = 1f
+        const val MAX_ZOOM = 3f
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

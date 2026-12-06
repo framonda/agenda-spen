@@ -58,16 +58,16 @@ interface AgendaDao {
     suspend fun deleteRowsOfPage(pageKey: String)
 
     /** Tareas de días sin hacer y sin pasar a otro día. */
-    @Query("SELECT * FROM rows WHERE pageKey LIKE 'day:%' AND hasInk = 1 AND done = 0 AND movedTo IS NULL ORDER BY pageKey, timeMinutes, row")
+    @Query("SELECT * FROM rows WHERE pageKey LIKE 'day:%' AND hasInk = 1 AND done = 0 AND movedTo IS NULL AND cont = 0 ORDER BY pageKey, timeMinutes, row")
     fun pendingFlow(): Flow<List<RowEntity>>
 
-    @Query("SELECT * FROM rows WHERE pageKey LIKE 'day:%' AND hasInk = 1 AND done = 0 AND movedTo IS NULL AND pageKey < :beforeKey AND pageKey >= :sinceKey ORDER BY pageKey, timeMinutes, row")
+    @Query("SELECT * FROM rows WHERE pageKey LIKE 'day:%' AND hasInk = 1 AND done = 0 AND movedTo IS NULL AND cont = 0 AND pageKey < :beforeKey AND pageKey >= :sinceKey ORDER BY pageKey, timeMinutes, row")
     suspend fun pendingBetween(sinceKey: String, beforeKey: String): List<RowEntity>
 
-    @Query("SELECT * FROM rows WHERE pageKey LIKE 'day:%' AND timeMinutes IS NOT NULL AND done = 0 AND movedTo IS NULL AND pageKey >= :fromKey")
+    @Query("SELECT * FROM rows WHERE pageKey LIKE 'day:%' AND timeMinutes IS NOT NULL AND done = 0 AND movedTo IS NULL AND cont = 0 AND pageKey >= :fromKey")
     suspend fun timedFrom(fromKey: String): List<RowEntity>
 
-    @Query("SELECT * FROM rows WHERE hasInk = 1 AND text LIKE '%' || :q || '%' ORDER BY updatedAt DESC LIMIT 200")
+    @Query("SELECT * FROM rows WHERE cont = 0 AND text LIKE '%' || :q || '%' ORDER BY updatedAt DESC LIMIT 200")
     fun search(q: String): Flow<List<RowEntity>>
 
     @Query("SELECT MAX(row) FROM rows WHERE pageKey = :pageKey AND hasInk = 1")
@@ -89,6 +89,6 @@ interface AgendaDao {
     @Delete
     suspend fun deleteNotebook(n: NotebookEntity)
 
-    @Query("SELECT COUNT(*) FROM rows WHERE pageKey = :pageKey AND hasInk = 1")
+    @Query("SELECT COUNT(*) FROM rows WHERE pageKey = :pageKey AND hasInk = 1 AND cont = 0")
     fun inkRowCountFlow(pageKey: String): Flow<Int>
 }

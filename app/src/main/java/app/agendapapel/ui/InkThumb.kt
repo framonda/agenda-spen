@@ -18,18 +18,20 @@ import app.agendapapel.ink.InkRender
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Muestra la letra escrita en un renglón, recortada, como miniatura. */
+/** Muestra la letra de una tarea (todos sus renglones), recortada, como miniatura. */
 @Composable
 fun InkThumb(pageKey: String, row: Int, col: Int?, modifier: Modifier = Modifier, height: Dp = 38.dp, version: Long = 0L) {
     val px = with(LocalDensity.current) { height.roundToPx() }
     val bmp by produceState<ImageBitmap?>(null, pageKey, row, col, version) {
         value = withContext(Dispatchers.Default) {
-            val strokes = AgendaApp.instance.repo.strokesOfRow(pageKey, row)
+            val strokes = AgendaApp.instance.repo.strokesOfTask(pageKey, row)
                 .filter { (col == null || it.col == col) && it.kind == StrokeEntity.KIND_INK }
-            InkRender.toBitmap(strokes, px, maxWidthPx = px * 9)?.asImageBitmap()
+            val lines = strokes.map { it.row }.distinct().size.coerceIn(1, 4)
+            InkRender.toBitmap(strokes, px * lines, maxWidthPx = px * 9)?.asImageBitmap()
         }
     }
     bmp?.let {
-        Image(it, contentDescription = null, modifier = modifier.height(height), contentScale = ContentScale.Fit, alignment = androidx.compose.ui.Alignment.CenterStart)
+        val h = with(LocalDensity.current) { it.height.toDp() }
+        Image(it, contentDescription = null, modifier = modifier.height(h), contentScale = ContentScale.Fit, alignment = androidx.compose.ui.Alignment.CenterStart)
     }
 }

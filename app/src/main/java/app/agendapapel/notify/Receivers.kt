@@ -56,10 +56,10 @@ class AlarmReceiver : BroadcastReceiver() {
         if (r.done || r.movedTo != null) return
         val type = intent.getIntExtra(Alarms.EXTRA_TYPE, Alarms.TYPE_AT)
         val geo = PageGeometry(Template.DAY)
-        val ink = dao.strokesOfRow(pageKey, row)
+        val ink = app.repo.strokesOfTask(pageKey, row)
             .filter { it.col == geo.textCol && it.kind == StrokeEntity.KIND_INK }
-            .map { Stroke.fromEntity(it) }
-        val bmp = InkRender.toBitmap(ink, heightPx = 160, maxWidthPx = 1400)
+        val lines = ink.map { it.row }.distinct().size.coerceIn(1, 3)
+        val bmp = InkRender.toBitmap(ink, heightPx = 140 * lines, maxWidthPx = 1400)
         val time = r.timeMinutes?.let { TimeParser.format(it) } ?: ""
         val title = r.text.ifBlank { "Tarea de las $time" }
         val body = if (type == Alarms.TYPE_PRE) {
@@ -80,7 +80,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val app = AgendaApp.instance
         val dao = app.db.dao()
         val today = LocalDate.now()
-        val todayRows = dao.rows(PageKeys.day(today)).filter { it.hasInk && !it.done && it.movedTo == null }
+        val todayRows = dao.rows(PageKeys.day(today)).filter { it.hasInk && !it.done && it.movedTo == null && !it.cont }
             .sortedWith(compareBy({ it.timeMinutes ?: Int.MAX_VALUE }, { it.row }))
         val overdue = app.repo.overdue(today)
         val lines = mutableListOf<String>()
