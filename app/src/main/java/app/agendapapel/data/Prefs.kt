@@ -36,8 +36,22 @@ class Prefs(context: Context) {
         set(v) = sp.edit { putLong("lastChangeAt", v) }
 
     /** Zoom de la hoja, guardado por tipo de hoja. */
-    fun zoom(kind: String): Float = sp.getFloat("zoom_$kind", 1.3f)
-    fun setZoom(kind: String, z: Float) = sp.edit { putFloat("zoom_$kind", z) }
+    private val zoomFlows = HashMap<String, MutableStateFlow<Float>>()
+
+    /** Zoom de la hoja por tipo ("day" / "note"); los botones +/- y los dos dedos lo comparten. */
+    fun zoomFlow(kind: String): MutableStateFlow<Float> =
+        zoomFlows.getOrPut(kind) { MutableStateFlow(sp.getFloat("zoom_$kind", 1.3f)) }
+
+    fun zoom(kind: String): Float = zoomFlow(kind).value
+    fun setZoom(kind: String, z: Float) {
+        val v = z.coerceIn(1f, 3f)
+        zoomFlow(kind).value = v
+        sp.edit { putFloat("zoom_$kind", v) }
+    }
+
+    private val _fullScreen = MutableStateFlow(false)
+    val fullScreen: StateFlow<Boolean> = _fullScreen
+    fun setFullScreen(on: Boolean) { _fullScreen.value = on }
 
     private val _inkColor = MutableStateFlow(sp.getInt("inkColor", INK_COLORS[0]))
     val inkColor: StateFlow<Int> = _inkColor

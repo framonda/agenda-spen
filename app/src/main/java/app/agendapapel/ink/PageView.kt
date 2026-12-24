@@ -101,6 +101,17 @@ class PageView(context: Context, geometry: PageGeometry) : View(context) {
         scrollXUnits = scrollXUnits.coerceIn(0f, maxScrollX())
     }
 
+    /** Cambia el zoom manteniendo fijo el centro de lo que se ve (botones +/-). */
+    fun zoomAround(z: Float) {
+        if (width == 0) { zoom = z; return }
+        val cx = ux(width / 2f); val cy = uy(height / 2f)
+        zoom = z
+        scrollXUnits = cx - width / 2f / scale
+        scrollUnits = cy - height / 2f / scale
+        clampScroll()
+        invalidate()
+    }
+
     fun scrollToRow(row: Int) {
         scrollUnits = (geometry.rowTop(row) - 2 * PageGeometry.ROW_H).coerceIn(0f, maxScroll()); invalidate()
     }

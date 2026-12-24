@@ -50,27 +50,30 @@ fun AgendaScreen(
     scrollToRow: Int? = null,
 ) {
     val ctx = LocalContext.current
+    val fullScreen by AgendaApp.instance.prefs.fullScreen.collectAsState()
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        Row(
+        if (!fullScreen) Row(
             Modifier
                 .fillMaxWidth()
                 .background(PaperDark)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { onDate(date.minusDays(1)) }) {
+            IconButton(onClick = { onDate(date.minusDays(1)) }, modifier = Modifier.size(42.dp)) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Día anterior")
             }
             IconButton(onClick = {
                 DatePickerDialog(ctx, { _, y, m, d -> onDate(LocalDate.of(y, m + 1, d)) }, date.year, date.monthValue - 1, date.dayOfMonth).show()
-            }) { Icon(Icons.Filled.DateRange, "Elegir fecha") }
+            }, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.DateRange, "Elegir fecha") }
             TextButton(onClick = { onDate(LocalDate.now()) }, enabled = date != LocalDate.now()) { Text("Hoy") }
-            IconButton(onClick = { onDate(date.plusDays(1)) }) {
+            IconButton(onClick = { onDate(date.plusDays(1)) }, modifier = Modifier.size(42.dp)) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Día siguiente")
             }
             Spacer(Modifier.weight(1f))
             InkColorPicker()
-            Spacer(Modifier.width(8.dp))
+            ZoomButtons("day")
+            FullScreenButton()
         }
         AnimatedContent(
             targetState = date,
@@ -94,24 +97,6 @@ fun AgendaScreen(
             )
         }
     }
-}
-
-@Composable
-fun InkColorPicker() {
-    val prefs = AgendaApp.instance.prefs
-    val current by prefs.inkColor.collectAsState()
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Prefs.INK_COLORS.forEach { c ->
-            val selected = c == current
-            Box(
-                Modifier
-                    .padding(3.dp)
-                    .size(if (selected) 26.dp else 20.dp)
-                    .clip(CircleShape)
-                    .background(Color(c))
-                    .border(if (selected) 3.dp else 0.dp, if (selected) Color.White else Color.Transparent, CircleShape)
-                    .clickable { prefs.setInkColor(c) },
-            )
-        }
+        if (fullScreen) ExitFullScreenButton(Modifier.align(Alignment.TopEnd))
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.agendapapel.AgendaApp
 import app.agendapapel.backup.Backup
@@ -62,6 +63,15 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent { AgendaTheme { App(openRequests) } }
+        // pantalla completa: oculta también las barras del sistema
+        val insets = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        insets.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        lifecycleScope.launch {
+            AgendaApp.instance.prefs.fullScreen.collect { on ->
+                if (on) insets.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                else insets.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -123,14 +133,20 @@ private fun App(openRequests: MutableStateFlow<Intent?>) {
         }
     }
 
-    BackHandler(enabled = notebookId != null || tab != Tab.AGENDA) {
-        if (notebookId != null) notebookId = null else tab = Tab.AGENDA
+    val fullScreen by app.prefs.fullScreen.collectAsState()
+    BackHandler(enabled = fullScreen || notebookId != null || tab != Tab.AGENDA) {
+        if (fullScreen) app.prefs.setFullScreen(false)
+        else if (notebookId != null) notebookId = null else tab = Tab.AGENDA
+    }
+    LaunchedEffect(tab, notebookId) {
+        val showsPage = tab == Tab.AGENDA || (tab == Tab.NOTEBOOKS && notebookId != null)
+        if (!showsPage) app.prefs.setFullScreen(false)
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar(containerColor = PaperDark) {
+            if (!fullScreen) NavigationBar(containerColor = PaperDark) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,

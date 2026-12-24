@@ -212,16 +212,19 @@ fun NotebookScreen(id: Long, snackbar: SnackbarHostState, onBack: () -> Unit, sc
     val template = Template.of(n.template)
     val total = if (template == Template.ACCOUNT) rows.mapNotNull { it.amount }.sum() else null
     val checked = rows.count { it.done && !it.cont }
+    val fullScreen by AgendaApp.instance.prefs.fullScreen.collectAsState()
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(Color(n.color)).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!fullScreen) Row(Modifier.fillMaxWidth().background(Color(n.color)).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White) }
             Text(n.name, color = Color.White, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f), maxLines = 1)
             if (template == Template.LIST && checked > 0) {
                 TextButton(onClick = { confirmClear = true }) { Text("Quitar tildados", color = Color.White) }
             }
             InkColorPicker()
-            Spacer(Modifier.width(8.dp))
+            ZoomButtons("note", tint = Color.White)
+            FullScreenButton(tint = Color.White)
         }
         PageHost(
             pageKey = key,
@@ -238,6 +241,8 @@ fun NotebookScreen(id: Long, snackbar: SnackbarHostState, onBack: () -> Unit, sc
             reloadKey = reloadKey,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         )
+    }
+        if (fullScreen) ExitFullScreenButton(Modifier.align(Alignment.TopEnd))
     }
     if (confirmClear) {
         AlertDialog(

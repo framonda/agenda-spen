@@ -58,7 +58,7 @@ class PageGeometry(val template: Template) {
         const val ROW_H = 92f
         const val TOP = 170f
         const val BOTTOM = 120f
-        const val DAY_ROWS = 24
+        const val DAY_ROWS = 40
         const val MIN_NOTE_ROWS = 30
     }
 }

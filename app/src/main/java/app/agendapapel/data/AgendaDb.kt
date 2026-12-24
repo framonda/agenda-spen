@@ -5,7 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [StrokeEntity::class, RowEntity::class, NotebookEntity::class], version = 2, exportSchema = false)
+@Database(entities = [StrokeEntity::class, RowEntity::class, NotebookEntity::class], version = 3, exportSchema = false)
 abstract class AgendaDb : RoomDatabase() {
     abstract fun dao(): AgendaDao
 
@@ -13,8 +13,15 @@ abstract class AgendaDb : RoomDatabase() {
         const val NAME = "agenda.db"
         fun build(context: Context): AgendaDb =
             Room.databaseBuilder(context, AgendaDb::class.java, NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
+
+        /** Unión/separación elegida a mano. */
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rows ADD COLUMN contLocked INTEGER NOT NULL DEFAULT 0")
+            }
+        }
 
         /** Tareas de varios renglones. */
         val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {

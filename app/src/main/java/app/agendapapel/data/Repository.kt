@@ -1,7 +1,9 @@
 package app.agendapapel.data
 
 import android.content.Context
+import app.agendapapel.ink.Gestures
 import app.agendapapel.ink.PageGeometry
+import app.agendapapel.ink.Template
 import app.agendapapel.ink.Stroke
 import app.agendapapel.notify.Alarms
 import app.agendapapel.recog.AmountParser
@@ -48,6 +50,7 @@ class Repository(
         dao.upsertRow(
             r.copy(
                 cont = cont,
+                contLocked = true,
                 done = head?.done ?: r.done,
                 timeMinutes = if (cont) null else r.timeMinutes,
                 timeText = if (cont) "" else r.timeText,
@@ -95,28 +98,48 @@ class Repository(
         val isInk = s.kind == StrokeEntity.KIND_INK
         if (isInk) r = r.copy(hasInk = true)
 
-        if (geo != null && isInk) {
-            if (s.col == geo.textCol && !r.cont && s.row > 0 && r.timeMinutes == null &&
-                before.none { it.kind == StrokeEntity.KIND_INK && it.col == geo.textCol }
+        if (geo != null && isInk && geo.template != Template.DAY) {
+            // Listas y cuentas: cada renglón es un ítem, salvo que la letra baje desde el renglón de arriba.
+            if (s.col == geo.textCol && !r.cont && !r.contLocked && s.row > 0 &&
+                before.none { it.kind == StrokeEntity.KIND_INK && it.col == geo.textCol } &&
+                s.bounds.top < geo.rowTop(s.row) - PageGeometry.ROW_H * 0.3f
             ) {
-                // ¿sigue la tarea de arriba? (se siguió escribiendo enseguida, o la letra baja desde el renglón anterior)
-                val prevInk = dao.strokesOfRow(pageKey, s.row - 1).filter { it.kind == StrokeEntity.KIND_INK && it.col == geo.textCol }
                 val prev = dao.row(pageKey, s.row - 1)
-                if (prevInk.isNotEmpty() && prev != null && prev.movedTo == null) {
-                    val recent = now() - prevInk.maxOf { it.createdAt } < CONTINUE_MS
-                    val reachesUp = s.bounds.top < geo.rowTop(s.row) - PageGeometry.ROW_H * 0.3f
-                    if (recent || reachesUp) {
-                        val head = dao.row(pageKey, groupIn(dao.rows(pageKey), s.row - 1).first())
-                        r = r.copy(cont = true, done = head?.done ?: false)
-                    }
+                if (prev?.hasInk == true) {
+                    val head = dao.row(pageKey, groupIn(dao.rows(pageKey), s.row - 1).first())
+                    r = r.copy(cont = true, done = head?.done ?: false)
                 }
             }
-            // escribir una hora en el margen empieza una tarea nueva
-            if (s.col == geo.timeCol && r.cont) r = r.copy(cont = false)
         }
         dao.upsertRow(r.copy(updatedAt = now()))
+        if (geo?.template == Template.DAY) {
+            evaluateCont(pageKey, geo, s.row)
+            evaluateCont(pageKey, geo, s.row + 1)
+        }
         touch()
         id
+    }
+
+    /**
+     * Agenda: un renglón sigue la tarea de arriba salvo que empiece con un guión, tenga hora
+     * en el margen, o el renglón de arriba esté vacío. (Lo elegido a mano no se toca.)
+     */
+    private suspend fun evaluateCont(pageKey: String, geo: PageGeometry, row: Int) {
+        val r = dao.row(pageKey, row) ?: return
+        if (r.contLocked) return
+        val rowStrokes = dao.strokesOfRow(pageKey, row).filter { it.kind == StrokeEntity.KIND_INK }
+        val textInk = rowStrokes.filter { it.col == geo.textCol }.map { Stroke.fromEntity(it) }
+        if (textInk.isEmpty()) return
+        val prev = if (row > 0) dao.row(pageKey, row - 1) else null
+        val prevHasText = prev != null && prev.hasInk && prev.movedTo == null && dao.inkCount(pageKey, row - 1, geo.textCol) > 0
+        val hasTime = r.timeMinutes != null || rowStrokes.any { it.col == geo.timeCol }
+        val want = prevHasText && !hasTime && r.movedTo == null && !Gestures.startsWithDash(textInk, geo)
+        if (want == r.cont) return
+        val head = if (want) dao.row(pageKey, groupIn(dao.rows(pageKey), row - 1).first()) else null
+        dao.upsertRow(r.copy(cont = want, done = head?.done ?: r.done, updatedAt = now()))
+        if (want) Alarms.cancel(context, r)
+        recomputeTexts(pageKey, row - 1)
+        recomputeTexts(pageKey, row)
     }
 
     suspend fun deleteStrokes(pageKey: String, strokes: List<Stroke>, geo: PageGeometry) {
@@ -127,6 +150,10 @@ class Repository(
         }
         for (row in strokes.map { it.row }.distinct()) {
             refreshRow(pageKey, row)
+            if (geo.template == Template.DAY) writeLock.withLock {
+                evaluateCont(pageKey, geo, row)
+                evaluateCont(pageKey, geo, row + 1)
+            }
             // si se borró la raya que tachaba, la tarea vuelve a estar pendiente
             if (strokes.any { it.row == row && it.kind == StrokeEntity.KIND_STRIKE }) {
                 val stillStruck = groupOf(pageKey, row).any { r ->
@@ -185,7 +212,7 @@ class Repository(
                 }
                 geo.amountCol -> r.copy(amount = AmountParser.parseFirst(candidates))
                 geo.dateCol -> r.copy(dateText = best)
-                geo.textCol -> r.copy(lineText = best)
+                geo.textCol -> r.copy(lineText = best.trimStart('-', '–', '—', '•', '_', '~', ' '))
                 else -> r
             }
             dao.upsertRow(updated.copy(updatedAt = now()))
@@ -332,9 +359,6 @@ class Repository(
     private fun now() = System.currentTimeMillis()
 
     companion object {
-        /** Si escribís en el renglón de abajo dentro de este tiempo, sigue siendo la misma tarea. */
-        const val CONTINUE_MS = 10_000L
-
         fun groupIn(rows: List<RowEntity>, row: Int): List<Int> {
             val m = rows.associateBy { it.row }
             var h = row

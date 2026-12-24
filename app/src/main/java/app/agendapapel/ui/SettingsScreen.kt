@@ -180,7 +180,9 @@ fun SettingsScreen(snackbar: SnackbarHostState) {
 
         Section("Cómo se usa")
         listOf(
-            "Escribí cada tarea en un renglón con el S Pen. El dedo sirve para moverte por la hoja.",
+            "Empezá cada tarea con un guión (–). Lo que escribas en los renglones de abajo sin guión sigue siendo la misma tarea.",
+            "Agrandá la hoja con dos dedos, con los botones − / + de arriba, o con doble toque. El botón de pantalla completa deja sólo la hoja.",
+            "El S Pen escribe; el dedo sirve para moverte por la hoja.",
             "Escribí la hora en el margen izquierdo (por ejemplo 15:30) o tocá el margen para elegirla.",
             "Tachá la tarea con una raya para marcarla como hecha.",
             "Con el botón del S Pen apretado, borrás. Un garabato encima borra la tarea entera.",

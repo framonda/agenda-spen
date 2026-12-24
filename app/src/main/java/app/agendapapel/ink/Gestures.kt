@@ -43,6 +43,24 @@ object Gestures {
         return (w * h) / area
     }
 
+    /**
+     * ¿El renglón empieza con un guión? (en la agenda, el guión marca el comienzo de una tarea nueva).
+     * Es un trazo corto, horizontal, que está antes que todo lo demás escrito en el renglón.
+     */
+    fun startsWithDash(rowTextInk: List<Stroke>, geo: PageGeometry): Boolean {
+        if (rowTextInk.isEmpty()) return false
+        val first = rowTextInk.minByOrNull { it.bounds.left } ?: return false
+        val b = first.bounds
+        val w = b.width()
+        val isDash = w in 12f..120f &&
+            b.height() <= PageGeometry.ROW_H * 0.3f &&
+            first.pathLength() <= w * 1.4f + 6f
+        if (!isDash) return false
+        val nearStart = b.left < geo.columns[geo.textCol] + 220f
+        val othersAfter = rowTextInk.all { it === first || it.bounds.left > b.right - 8f }
+        return nearStart && othersAfter
+    }
+
     fun overlapping(scribble: Stroke, strokes: List<Stroke>): List<Stroke> {
         val b = RectF(scribble.bounds).apply { inset(-6f, -6f) }
         return strokes.filter { it !== scribble && RectF.intersects(b, it.bounds) }

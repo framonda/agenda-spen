@@ -44,6 +44,8 @@ data class RowEntity(
     val cont: Boolean = false,
     /** Lo reconocido en este renglón solo. En la cabeza de la tarea, [text] junta todos sus renglones. */
     val lineText: String = "",
+    /** true = la unión/separación la eligió a mano: la regla del guión no la toca. */
+    val contLocked: Boolean = false,
 ) {
     val isDay: Boolean get() = pageKey.startsWith(PageKeys.DAY)
     val alarmId: Int get() = (pageKey + "#" + row).hashCode()

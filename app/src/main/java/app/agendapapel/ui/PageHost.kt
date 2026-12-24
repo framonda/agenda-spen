@@ -63,6 +63,7 @@ fun PageHost(
     val view = remember(pageKey) { PageView(ctx, geo).apply { zoom = app.prefs.zoom(zoomKind) } }
     val rowStates by repo.rowsFlow(pageKey).collectAsState(initial = emptyList())
     val inkColor by app.prefs.inkColor.collectAsState()
+    val zoom by app.prefs.zoomFlow(zoomKind).collectAsState()
     val maxRow by repo.dao.maxRowFlow(pageKey).collectAsState(initial = null)
     val swipe by rememberUpdatedState(onSwipe)
     var menuRow by remember(pageKey) { mutableStateOf<Int?>(null) }
@@ -73,6 +74,7 @@ fun PageHost(
     }
     LaunchedEffect(rowStates) { view.setRowStates(rowStates) }
     LaunchedEffect(inkColor) { view.inkColor = inkColor }
+    LaunchedEffect(zoom) { if (kotlin.math.abs(view.zoom - zoom) > 0.01f) view.zoomAround(zoom) }
     LaunchedEffect(title, subtitle, headerRight) {
         view.title = title; view.subtitle = subtitle; view.headerRight = headerRight
     }
